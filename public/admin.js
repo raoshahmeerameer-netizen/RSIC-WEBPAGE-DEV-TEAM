@@ -196,13 +196,16 @@
   function buildTabs() {
     const list = [["registrations", "Registrations"]];
     if (TEAM) list.push(["text", "Fees and notes"]);
-    else list.push(["switches", "Open and close"], ["text", "Text and prices"], ["files", "Files"], ["team", me.owner ? "People and history" : "History"]);
+    // the two with an address are pages of their own
+    else list.push(["email", "Email", "/admindashboard/email"], ["switches", "Open and close"], ["text", "Text and prices"], ["advanced", "Click-to-edit pages", "/admindashboard/advanced"], ["files", "Files"], ["team", me.owner ? "People and history" : "History"]);
     $("peopleBox").hidden = !me.owner;
     $("tabs").replaceChildren(
-      ...list.map(([id, name]) => h("button", { type: "button", className: "tab", "data-id": id, onclick: () => show(id) }, name)),
+      ...list.map(([id, name, href]) => href
+        ? h("a", { className: "tab", "data-id": id, href }, name)
+        : h("button", { type: "button", className: "tab", "data-id": id, onclick: () => show(id) }, name)),
     );
     const wanted = location.hash.slice(1);
-    show(list.some(([id]) => id === wanted) ? wanted : "registrations");
+    show(list.some(([id, , href]) => id === wanted && !href) ? wanted : "registrations");
   }
   function show(id) {
     tab = id;
@@ -861,7 +864,6 @@
     document.title = "Registration dashboard | RSIC 2026";
     $("dashName").textContent = $("gateTitle").textContent = "Registration team";
     $("h-text").textContent = "Fees and notes";
-    $("textLinks").hidden = true;
     $("textIntro").textContent = "The fees, the registration messages and the registration contact. Edit, then press Save.";
   }
   fetch(URLS.check, { headers: { "X-RSIC-Dash": DASH } })

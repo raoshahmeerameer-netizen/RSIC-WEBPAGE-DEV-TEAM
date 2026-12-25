@@ -36,7 +36,7 @@ label{display:block;font-weight:600;font-size:.9rem;color:var(--soft);margin:14p
 .bar-title{font-weight:700}
 .who{margin-left:auto;color:var(--soft);font-size:.88rem}
 .tabs{display:flex;gap:4px;overflow-x:auto;scrollbar-width:none}
-.tab{flex:none;min-height:46px;padding:8px 14px;border:0;border-bottom:3px solid transparent;background:none;color:var(--soft);font:600 .95rem/1 var(--sans);cursor:pointer}
+.tab{flex:none;min-height:46px;padding:8px 14px;border:0;border-bottom:3px solid transparent;background:none;color:var(--soft);font:600 .95rem/1 var(--sans);cursor:pointer;display:inline-flex;align-items:center;text-decoration:none}
 .tab[aria-current]{color:var(--text);border-color:var(--pink)}
 .tab b{margin-left:6px;padding:2px 7px;border-radius:9px;background:var(--pink);color:var(--on);font-size:.76rem}
 main{padding-top:28px;padding-bottom:120px}

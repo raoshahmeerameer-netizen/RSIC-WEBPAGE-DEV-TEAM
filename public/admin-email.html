@@ -254,6 +254,33 @@
         min-height: 20px;
         line-height: 1.55;
       }
+      .bar { flex-wrap: wrap; }
+      .bar .msg { flex: 1 0 100%; margin: 0; }
+      .bar .msg:empty, #msg2:empty { display: none; }
+      .jump { display: flex; flex-wrap: wrap; gap: 8px; }
+      .jump a {
+        display: inline-flex;
+        align-items: center;
+        min-height: 44px;
+        padding: 0 14px;
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        color: var(--text);
+        text-decoration: none;
+        font-size: 14px;
+        font-weight: 600;
+      }
+      .jump a:hover { border-color: var(--pink); }
+      .hint a { color: var(--pink-light); }
+      .panel[id] { scroll-margin-top: 90px; }
+      /* phones: one row, since the test button is also on the page */
+      @media (max-width: 700px) {
+        .bar { padding: 10px 14px; gap: 8px; }
+        .bar .wm, .bar #testBtn { display: none; }
+        .bar-actions { flex: 1; justify-content: space-between; }
+        .bar .msg { font-size: 13px; line-height: 1.4; min-height: 0; }
+        .panel[id] { scroll-margin-top: 140px; }
+      }
       .msg.good {
         color: var(--pink-light);
       }
@@ -341,10 +368,11 @@
       <div class="bar-actions">
         <a class="btn ghost" href="/admindashboard">Back to dashboard</a>
         <button class="btn ghost" type="button" id="testBtn" hidden>
-          Send me a test
+          Send a test email
         </button>
         <button class="btn" type="button" id="saveBtn" hidden>Save</button>
       </div>
+      <p class="msg" id="msg" role="status"></p>
     </div>
 
     <div class="gate panel" id="gate" hidden>
@@ -377,6 +405,26 @@
         </div>
 
         <div class="panel">
+          <h2>Send a test email</h2>
+          <p class="lede">
+            Sends the email exactly as it is on this page, even before you
+            save, so you can see it in a real inbox. It goes to
+            <b id="testTo">your own inbox</b>, never to a school.
+          </p>
+          <button class="btn" type="button" id="testBtn2">Send a test email</button>
+          <p class="msg" id="msg2"></p>
+        </div>
+
+        <nav class="panel jump" aria-label="Parts of this page">
+          <a href="#p-details">What it includes</a>
+          <a href="#p-wording">The wording</a>
+          <a href="#p-links">Links</a>
+          <a href="#p-shared">Dates, venue and how to pay</a>
+          <a href="#p-notes">Special notes</a>
+          <a href="#p-words">Every other word</a>
+        </nav>
+
+        <div class="panel" id="p-details">
           <h2>What the email includes</h2>
           <p class="lede">
             Untick anything you would rather leave out. A whole heading
@@ -385,7 +433,7 @@
           <div id="groups"></div>
         </div>
 
-        <div class="panel">
+        <div class="panel" id="p-wording">
           <h2>The wording</h2>
           <p class="lede">
             The details above are laid out for you. These are the words around
@@ -415,10 +463,36 @@
               {realms} {dates} {venue} {contact}</code
             >. Leave a blank line between paragraphs.
           </p>
-          <p class="msg" id="msg"></p>
         </div>
 
-        <div class="panel">
+        <div class="panel" id="p-links">
+          <h2>Links</h2>
+          <p class="lede">
+            Every link in the email. Web links start with https:// and one
+            that isn't valid is left out. A web address you type into the
+            wording or a note becomes a link too.
+          </p>
+          <div id="links"></div>
+          <p class="hint">
+            The attached PDFs, the waiver and the head delegate form, are
+            changed under <a href="/admindashboard#files">Files</a>.
+          </p>
+        </div>
+
+        <div class="panel" id="p-shared">
+          <h2>Dates, venue and how to pay</h2>
+          <p class="lede">
+            The email shows these too, but so does the website. Changing one
+            here changes it on the site as well.
+          </p>
+          <div id="shared"></div>
+          <p class="hint">
+            In the pink box, put <code>*stars*</code> around a phrase to make
+            it bold pink, and leave a blank line between paragraphs.
+          </p>
+        </div>
+
+        <div class="panel" id="p-notes">
           <h2>Special notes</h2>
           <p class="lede">
             Anything extra you want every school to read, in a pink box, placed
@@ -432,7 +506,7 @@
           </p>
         </div>
 
-        <div class="panel">
+        <div class="panel" id="p-words">
           <h2>Every other word</h2>
           <p class="lede">
             Each heading, label and small line in the email, in the order they
@@ -448,18 +522,6 @@
           </p>
         </div>
 
-        <div class="panel">
-          <h2>Shared with the website</h2>
-          <p class="lede">
-            The email shows these too, but so does the website. Changing one
-            here changes it on the site as well.
-          </p>
-          <div id="shared"></div>
-          <p class="hint">
-            In the pink box, put <code>*stars*</code> around a phrase to make
-            it bold pink, and leave a blank line between paragraphs.
-          </p>
-        </div>
       </div>
 
       <div class="preview-wrap">
@@ -490,6 +552,6 @@
       </div>
     </main>
 
-    <script src="/admin-email.js?v=01779490d9" defer></script>
+    <script src="/admin-email.js?v=49aaf5a868" defer></script>
   </body>
 </html>

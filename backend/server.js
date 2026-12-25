@@ -496,6 +496,7 @@ const EMAIL_KEYS = [
   "email.confirm.notes",
   "email.confirm.signoff",
   "email.confirm.fields",
+  "email.confirm.site_link",
   ...WORDING_KEYS,
   ...NOTE_KEYS,
 ];
@@ -505,12 +506,16 @@ const EMAIL_KEYS = [
 // and the page says that changing them changes the site as well.
 const SHARED_EMAIL_KEYS = [
   ["event.dates", "Event dates"],
+  ["event.postponed_dates", "Shown instead of the dates while RSIC is marked as postponed"],
   ["event.venue", "Venue"],
-  ["event.map_url", "Google Maps link"],
-  ["contact.email", "Contact email address"],
   ["payment.instructions", "How to pay (the pink box)", true],
 ];
-EMAIL_KEYS.push(...SHARED_EMAIL_KEYS.map((k) => k[0]));
+const EMAIL_LINKS = [
+  ["event.map_url", "Google Maps link for the venue (also on the website)"],
+  ["contact.email", "Contact email address (also on the website)"],
+  ["email.confirm.site_link", "Website link at the bottom of the email"],
+];
+EMAIL_KEYS.push(...SHARED_EMAIL_KEYS.concat(EMAIL_LINKS.slice(0, 2)).map((k) => k[0]));
 
 // The draft the page is showing, laid over the stored settings, so a preview
 // reflects unsaved edits without writing them to the database first.
@@ -531,6 +536,7 @@ app.get("/api/admin/email-config", requireAdmin, async (_req, res) => {
       groups: FIELD_GROUPS,
       wording: WORDING,
       shared: SHARED_EMAIL_KEYS,
+      links: EMAIL_LINKS,
       notePositions: NOTE_POSITIONS,
       noteSlots: NOTE_SLOTS,
       // null means nothing has been chosen yet, which the renderer reads as

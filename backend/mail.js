@@ -278,6 +278,7 @@ const FALLBACK = {
   venue: "The City School, Ravi Campus, Johar Town, Lahore",
   contact: "raviscienceandinnovation@gmail.com",
   map: "https://maps.app.goo.gl/rr4QBxRrdJW5JUn19",
+  site: "https://cityrsic.com",
 };
 
 // ------------------------------------------------------ what goes in the email
@@ -444,6 +445,7 @@ const detailsOf = (row, content) => {
     venue: setting(content, "event.venue", FALLBACK.venue),
     contact: setting(content, "contact.email", FALLBACK.contact),
     map: safeUrl(setting(content, "event.map_url", FALLBACK.map)),
+    site: safeUrl(setting(content, "email.confirm.site_link", FALLBACK.site)) || FALLBACK.site,
     price: priceFor(row, content),
     security: money(content && content["fee.security"]),
     instructions: String((content && content["payment.instructions"]) || "").trim(),
@@ -586,7 +588,7 @@ const textVersion = (d, intro, notes, signoff, show, w, special) => {
   out.push(signoff);
   out.push("");
   if (w.footer) out.push(w.footer);
-  out.push("https://cityrsic.com");
+  out.push(d.site);
   noteAt("bottom");
   return out.join("\n");
 };
@@ -607,6 +609,15 @@ const C = {
 const SANS = "Helvetica,Arial,sans-serif";
 const SERIF = "Georgia,'Times New Roman',serif";
 
+// A web address typed into the wording becomes a link. The text is already
+// escaped, so nothing in it can close the attribute.
+const linked = (html) =>
+  html.replace(
+    /https?:\/\/[^\s<*]*[^\s<*.,;:!?)]/g,
+    (u) =>
+      '<a href="' + u + '" style="color:' + C.pink + ';font-weight:700">' + u + "</a>",
+  );
+
 const paras = (text) =>
   String(text)
     .split(/\n\s*\n/)
@@ -619,7 +630,7 @@ const paras = (text) =>
         ";font-size:15px;line-height:1.7;color:" +
         C.text +
         '">' +
-        escapeHtml(p).replace(/\n/g, "<br />") +
+        linked(escapeHtml(p)).replace(/\n/g, "<br />") +
         "</p>",
     )
     .join("");
@@ -719,7 +730,7 @@ const callout = (text) => {
         ";font-size:15px;line-height:1.65;color:" +
         C.text +
         '">' +
-        escapeHtml(p)
+        linked(escapeHtml(p))
           .replace(/\n/g, "<br />")
           .replace(
             /\*([^*\n]+)\*/g,
@@ -989,9 +1000,13 @@ const htmlVersion = (d, intro, notes, signoff, show, w, special) => {
       C.soft +
       '">' +
       (w.footer ? escapeHtml(w.footer) + " &middot; " : "") +
-      '<a href="https://cityrsic.com" style="color:' +
+      '<a href="' +
+      escapeHtml(d.site) +
+      '" style="color:' +
       C.pink +
-      ';text-decoration:none">cityrsic.com</a></td></tr>',
+      ';text-decoration:none">' +
+      escapeHtml(d.site.replace(/^https?:\/\/|\/$/g, "")) +
+      "</a></td></tr>",
     noteAt("bottom"),
     "</table></td></tr></table></body></html>",
   );

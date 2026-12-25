@@ -33,9 +33,10 @@
   };
 
   const say = (text, good) => {
-    const el = $("msg");
-    el.textContent = text || "";
-    el.className = "msg " + (good ? "good" : "bad");
+    ["msg", "msg2"].forEach((id) => {
+      $(id).textContent = text || "";
+      $(id).className = "msg " + (good ? "good" : "bad");
+    });
   };
 
   let groups = [];
@@ -108,7 +109,7 @@
     }
   };
 
-  const buildWording = (wording, shared, values) => {
+  const buildWording = (wording, shared, links, values) => {
     const wrap = $("wording");
     wrap.replaceChildren();
     wording.forEach((g) => {
@@ -130,6 +131,8 @@
       });
       wrap.append(sec);
     });
+    $("links").replaceChildren();
+    links.forEach((s) => addField($("links"), s[0], s[1], values[s[0]] || "", {}));
     const sharedWrap = $("shared");
     sharedWrap.replaceChildren();
     shared.forEach((s) =>
@@ -274,8 +277,14 @@
     $("saveBtn").disabled = false;
   });
 
-  $("testBtn").addEventListener("click", async () => {
-    $("testBtn").disabled = true;
+  // leaving with changes that were never saved asks first
+  addEventListener("beforeunload", (e) => {
+    const now = draft();
+    if (Object.keys(saved).some((k) => saved[k] !== now[k])) e.preventDefault();
+  });
+
+  const sendTest = async () => {
+    $("testBtn").disabled = $("testBtn2").disabled = true;
     say("Sending...", true);
     try {
       const r = await request("/api/admin/email-test", {
@@ -288,8 +297,10 @@
     } catch (err) {
       say(err.message, false);
     }
-    $("testBtn").disabled = false;
-  });
+    $("testBtn").disabled = $("testBtn2").disabled = false;
+  };
+  $("testBtn").addEventListener("click", sendTest);
+  $("testBtn2").addEventListener("click", sendTest);
 
   (async () => {
     try {
@@ -304,13 +315,13 @@
       $("signoff").value = v["email.confirm.signoff"] || "";
       buildGroups(cfg.fields || []);
       buildNotes(cfg.noteSlots || 0, cfg.notePositions || [], v);
-      buildWording(cfg.wording || [], cfg.shared || [], v);
+      buildWording(cfg.wording || [], cfg.shared || [], cfg.links || [], v);
       saved = draft();
       if (cfg.mailUser)
-        $("testBtn").textContent = "Send a test to " + cfg.mailUser;
+        $("testTo").textContent = cfg.mailUser;
       if (!cfg.mailReady)
         say(
-          "Sending is not switched on yet: the Gmail App Password is still missing on the server. Everything here still saves, and the preview works.",
+          "Sending is not switched on yet: the mailbox address and password are still missing in Hostinger. Everything here still saves, and the preview works.",
           false,
         );
       await refreshPreview();
