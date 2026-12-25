@@ -61,10 +61,11 @@ const stampOne = (html, asset, hash) => {
 };
 
 try {
-  const versions = {
-    "/styles.css": shortHash("styles.css"),
-    "/script.js": shortHash("script.js"),
-  };
+  const versions = Object.fromEntries(
+    ["styles.css", "script.js", "admin.css", "admin.js", "admin-export.js", "admin-email.js", "advanced.js"].map(
+      (f) => ["/" + f, shortHash(f)],
+    ),
+  );
 
   let changed = 0;
   for (const file of htmlFilesIn(SITE_DIR)) {

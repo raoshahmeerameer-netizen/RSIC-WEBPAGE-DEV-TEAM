@@ -24,8 +24,6 @@ const {
   NOTE_KEYS,
   MAIL_USER,
   MAIL_REPLY_TO,
-  sendBonfire,
-  renderBonfire,
 } = require("./mail");
 
 // ---------------------------------------------------------------- config
@@ -154,104 +152,18 @@ const putFile = async (bucket, path, file) => {
   return path;
 };
 
-// ---------------------------------------------------------------- admin sessions
-// Tokens live in memory, so restarting the server signs every admin out.
-// Each token carries a role. "admin" is the owner's dashboard and can do
-// everything; "registration" is the registration team's /regidash, which can
-// only review registrations, approve and resend, export, and change the few
-// settings in REGI_KEYS. The role is fixed by which password signed in.
-const SESSION_HOURS = 12;
-const sessions = new Map();
-
-const newSession = (role) => {
-  const token = crypto.randomBytes(32).toString("hex");
-  sessions.set(token, {
-    expires: Date.now() + SESSION_HOURS * 3600 * 1000,
-    role,
-  });
-  return token;
-};
-
-const sameString = (a, b) => {
-  const ab = Buffer.from(String(a));
-  const bb = Buffer.from(String(b));
-  return ab.length === bb.length && crypto.timingSafeEqual(ab, bb);
-};
-
-const sessionOf = (req) => {
-  const token = (req.headers.authorization || "").replace(/^Bearer /, "");
-  const s = sessions.get(token);
-  if (!s || s.expires < Date.now()) {
-    sessions.delete(token);
-    return null;
-  }
-  return s;
-};
-
-const requireRole = (...roles) => (req, res, next) => {
-  const s = sessionOf(req);
-  if (!s) return res.status(401).json({ error: "Not signed in." });
-  if (!roles.includes(s.role))
-    return res.status(403).json({ error: "Not allowed from this dashboard." });
-  req.role = s.role;
+// ---------------------------------------------------------------- dashboards
+// Nothing the dashboards ask for may be kept by a browser or the CDN: it is
+// all answered according to who is signed in. The public site text is the one
+// exception, and is asked for without signing in.
+app.use("/api", (req, res, next) => {
+  if (!(req.method === "GET" && req.path === "/content"))
+    res.setHeader("Cache-Control", "private, no-store");
   next();
-};
-
-const requireAdmin = requireRole("admin");
-// The owner, or the registration team.
-const requireStaff = requireRole("admin", "registration");
-
-// Slow down password guessing: 10 tries per address per 15 minutes.
-const loginTries = new Map();
-const tooManyTries = (ip) => {
-  const now = Date.now();
-  const entry = loginTries.get(ip) || { count: 0, until: now + 9e5 };
-  if (entry.until < now) {
-    entry.count = 0;
-    entry.until = now + 9e5;
-  }
-  entry.count += 1;
-  loginTries.set(ip, entry);
-  return entry.count > 10;
-};
-
-app.post("/api/admin/login", (req, res) => {
-  if (tooManyTries(req.ip))
-    return res
-      .status(429)
-      .json({ error: "Too many attempts. Wait 15 minutes." });
-  if (!sameString((req.body && req.body.password) || "", ADMIN_PASSWORD))
-    return res.status(401).json({ error: "Wrong password." });
-  res.json({ token: newSession("admin"), hours: SESSION_HOURS });
 });
 
-// The registration team signs in with their own password. Without one set on
-// the server the door stays shut rather than falling back to anything.
-app.post("/api/regi/login", (req, res) => {
-  if (tooManyTries(req.ip))
-    return res
-      .status(429)
-      .json({ error: "Too many attempts. Wait 15 minutes." });
-  if (!REGISTRATION_PASSWORD)
-    return res
-      .status(503)
-      .json({ error: "The registration dashboard is not set up yet." });
-  if (
-    !sameString((req.body && req.body.password) || "", REGISTRATION_PASSWORD)
-  )
-    return res.status(401).json({ error: "Wrong password." });
-  res.json({ token: newSession("registration"), hours: SESSION_HOURS });
-});
-
-app.post("/api/admin/logout", requireStaff, (req, res) => {
-  sessions.delete((req.headers.authorization || "").replace(/^Bearer /, ""));
-  res.json({ ok: true });
-});
-
-app.get("/api/admin/check", requireAdmin, (_req, res) => res.json({ ok: true }));
-app.get("/api/regi/check", requireStaff, (req, res) =>
-  res.json({ ok: true, role: req.role }),
-);
+const { requireAdmin, requireStaff, record, missingTable, NOT_READY } =
+  require("./access")({ app, supabase, ADMIN_PASSWORD, REGISTRATION_PASSWORD });
 
 // ---------------------------------------------------------------- site content
 let contentCache = { at: 0, map: {} };
@@ -286,6 +198,66 @@ const loadContentFast = async () => {
 };
 loadContent().catch((err) => console.error("content warm-up:", err.message));
 
+// After a write that already succeeded, a failed re-read must not take the
+// request (or the whole process) down with it: keep the old copy and move on.
+const refreshContent = () =>
+  loadContent(true).catch((err) => {
+    console.error("content refresh:", err.message);
+    contentCache.at = 0;
+    return contentCache.map;
+  });
+
+// Save many settings in two queries, however many there are: read the rows
+// that exist, then write back the ones that differ in one go. A key with no
+// row is skipped, so this can never create a setting. Returns what changed,
+// for the history.
+const saveValues = async (entries, max) => {
+  const wanted = new Map(entries.map(([k, v]) => [k, String(v).slice(0, max)]));
+  if (!wanted.size) return { updated: 0, changes: [] };
+  const { data, error } = await supabase
+    .from("site_content")
+    .select("*")
+    .in("key", [...wanted.keys()]);
+  if (error) throw error;
+  const differ = data.filter((row) => row.value !== wanted.get(row.key));
+  if (differ.length) {
+    const { error: e2 } = await supabase
+      .from("site_content")
+      .upsert(
+        differ.map((row) => ({ ...row, value: wanted.get(row.key) })),
+        { onConflict: "key" },
+      );
+    if (e2) throw e2;
+    await loadContent(true);
+  }
+  return {
+    updated: data.length,
+    changes: differ.map((row) => ({
+      key: row.key, label: row.label || row.key, from: row.value, to: wanted.get(row.key),
+    })),
+  };
+};
+
+// One line for the history: the switch that was flipped, or how much text.
+const SWITCHES = {
+  "registration.open": ["Opened registration", "Closed registration"],
+  "event.postponed": ["Marked RSIC as postponed", "Put RSIC back on schedule"],
+  "guides.open": ["Showed the study guides", "Hid the study guides"],
+};
+const recordChanges = (req, changes) => {
+  if (!changes.length) return;
+  const c = changes[0];
+  const realm = /^realm\.([a-z]+)\.active$/.exec(c.key);
+  if (changes.length === 1 && SWITCHES[c.key])
+    return record(req, SWITCHES[c.key][c.to === "on" ? 0 : 1], "", changes);
+  if (changes.length === 1 && realm)
+    return record(req, c.to === "on" ? "Brought a realm back" : "Removed a realm",
+      contentCache.map["realm." + realm[1] + ".name"] || realm[1], changes);
+  record(req, "Changed site text",
+    changes.slice(0, 3).map((x) => x.label).join(", ") +
+      (changes.length > 3 ? " and " + (changes.length - 3) + " more" : ""), changes);
+};
+
 // Public: every editable string, so the pages can fill themselves in.
 app.get("/api/content", async (_req, res) => {
   try {
@@ -304,7 +276,9 @@ app.get("/api/content/all", requireAdmin, async (_req, res) => {
     .order("category")
     .order("position");
   if (error) return res.status(500).json({ error: error.message });
-  res.json({ content: data });
+  // the Bonfire is off the site (owner, 2026-12-25); its old settings stay in
+  // the database but there is nothing left for them to edit
+  res.json({ content: data.filter((r) => !r.key.startsWith("bonfire.")) });
 });
 
 // Text the advanced editor picked off a page. These pieces have no data-cms of
@@ -322,6 +296,7 @@ app.put("/api/content/auto", requireAdmin, async (req, res) => {
   if (value.length > 4000)
     return res.status(400).json({ error: "That text is too long." });
 
+  const before = (await refreshContent())[key];
   const { error } = await supabase.from("site_content").upsert(
     {
       key,
@@ -334,7 +309,8 @@ app.put("/api/content/auto", requireAdmin, async (req, res) => {
     { onConflict: "key" },
   );
   if (error) return res.status(500).json({ error: error.message });
-  await loadContent(true);
+  recordChanges(req, [{ key, label: label || "Extra text", from: before ?? null, to: value }]);
+  await refreshContent();
   res.json({ ok: true });
 });
 
@@ -344,9 +320,12 @@ app.delete("/api/content/auto", requireAdmin, async (req, res) => {
   const key = String(req.query.key || "");
   if (key.length > 400 || !AUTO_KEY.test(key))
     return res.status(400).json({ error: "That is not a piece of text I can reset." });
+  const before = (await refreshContent())[key];
   const { error } = await supabase.from("site_content").delete().eq("key", key);
   if (error) return res.status(500).json({ error: error.message });
-  await loadContent(true);
+  if (before != null)
+    recordChanges(req, [{ key, label: "Extra text", from: before, to: null }]);
+  await refreshContent();
   res.json({ ok: true });
 });
 
@@ -356,16 +335,81 @@ app.patch("/api/content", requireAdmin, async (req, res) => {
     return res.status(400).json({ error: "Nothing to update." });
 
   const entries = Object.entries(updates).slice(0, 200);
-  for (const [key, value] of entries) {
-    const { error } = await supabase
-      .from("site_content")
-      // the longest real value on the site is under 500 characters
-      .update({ value: String(value).slice(0, 8000) })
-      .eq("key", key);
-    if (error) return res.status(500).json({ error: error.message });
+  try {
+    const { updated, changes } = await saveValues(entries, 8000);
+    recordChanges(req, changes);
+    res.json({ ok: true, updated });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
   }
-  await loadContent(true);
-  res.json({ ok: true, updated: entries.length });
+});
+
+// ---------------------------------------------------------------- history
+app.get("/api/admin/activity", requireAdmin, async (_req, res) => {
+  const { data, error } = await supabase
+    .from("admin_activity")
+    .select("*")
+    .order("at", { ascending: false })
+    .limit(150);
+  if (error)
+    return missingTable(error)
+      ? res.json({ ready: false, note: NOT_READY, data: [] })
+      : res.status(500).json({ error: "Could not load the history." });
+  res.json({ ready: true, data });
+});
+
+// Put text back the way it was before one change. Refused if any of it has
+// been changed again since, so an undo never wipes out somebody's newer edit.
+app.post("/api/admin/activity/:id/undo", requireAdmin, async (req, res) => {
+  if (!/^\d{1,12}$/.test(req.params.id))
+    return res.status(400).json({ error: "Bad id." });
+  try {
+    const { data: row, error } = await supabase
+      .from("admin_activity").select("*").eq("id", Number(req.params.id)).maybeSingle();
+    if (error) throw error;
+    const changes = (row && row.changes) || [];
+    if (!changes.length)
+      return res.status(404).json({ error: "There is nothing to undo there." });
+    const now = await loadContent(true);
+    if (changes.some((c) => (now[c.key] ?? null) !== c.to))
+      return res.status(409).json({
+        error: "That was changed again later. Undo the newer change first.",
+      });
+    const made = changes.filter((c) => c.from == null);
+    const gone = changes.filter((c) => c.to == null && AUTO_KEY.test(c.key));
+    const plain = changes.filter((c) => c.from != null && c.to != null);
+    if (made.length) {
+      const { error: e } = await supabase
+        .from("site_content").delete().in("key", made.map((c) => c.key).filter((k) => AUTO_KEY.test(k)));
+      if (e) throw e;
+    }
+    if (gone.length) {
+      const { error: e } = await supabase.from("site_content").upsert(
+        gone.map((c) => ({
+          key: c.key, value: c.from, label: c.label, category: "Extra text", input: "textarea", position: 1,
+        })),
+        { onConflict: "key" },
+      );
+      if (e) throw e;
+    }
+    if (plain.length) await saveValues(plain.map((c) => [c.key, c.from]), 8000);
+    await loadContent(true);
+    record(req, "Undid a change", row.target || row.action,
+      changes.map((c) => ({ ...c, from: c.to, to: c.from })));
+    res.json({ ok: true });
+  } catch (err) {
+    console.error("undo:", err.message);
+    res.status(500).json({ error: "Could not undo that. Try again." });
+  }
+});
+
+// The files are built in the browser, so the dashboard says when it makes one.
+// An export carries every student's details, which is why it is worth a line.
+app.post("/api/admin/exported", requireStaff, (req, res) => {
+  const kind = { pdf: "PDF", xlsx: "Excel" }[req.body && req.body.kind];
+  if (!kind) return res.status(400).json({ error: "Unknown file." });
+  record(req, "Exported registrations", kind);
+  res.json({ ok: true });
 });
 
 // ------------------------------------------- the registration team's settings
@@ -408,15 +452,13 @@ app.patch("/api/regi/content", requireStaff, async (req, res) => {
     return res
       .status(403)
       .json({ error: "Not allowed from this dashboard: " + refused[0][0] });
-  for (const [key, value] of entries) {
-    const { error } = await supabase
-      .from("site_content")
-      .update({ value: String(value).slice(0, 2000) })
-      .eq("key", key);
-    if (error) return res.status(500).json({ error: error.message });
+  try {
+    const { updated, changes } = await saveValues(entries, 2000);
+    recordChanges(req, changes);
+    res.json({ ok: true, updated });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
   }
-  await loadContent(true);
-  res.json({ ok: true, updated: entries.length });
 });
 
 // ------------------------------------------------- the confirmation email page
@@ -611,8 +653,7 @@ const countWords = (n) => {
 // so a sentence naming a realm loses that realm's words while it is off.
 // Event status (owner, 2026-11-13). Two switches set from the dashboard:
 // event.postponed puts the postponed notice everywhere, swaps the dates for
-// it and keeps registration and the Bonfire closed whatever their own
-// switches say; guides.open hides every study guide button. Both only change
+// it, while registration keeps its own switch; guides.open hides every study guide button. Both only change
 // what is served, so switching back restores the site exactly.
 const isPostponed = (c) =>
   String((c && c["event.postponed"]) || "off").toLowerCase() === "on";
@@ -621,13 +662,13 @@ const guidesOpen = (c) =>
 const POSTPONED_DATES = "Postponed. New dates to be announced.";
 const withStatus = (content) => {
   const out = { ...content };
+  Object.keys(out).forEach((k) => k.startsWith("bonfire.") && delete out[k]);
   if (!guidesOpen(content))
     Object.keys(out).forEach((k) => {
       if (/^realm\.[a-z]+\.guide$/.test(k)) out[k] = "";
     });
   if (isPostponed(content)) {
     // registration keeps its own switch while postponed (owner, 2026-11-13)
-    out["bonfire.open"] = "off";
     const when = String(content["event.postponed_dates"] || "").trim() || POSTPONED_DATES;
     const old = String(content["event.dates"] || "").trim();
     // a value that is only the dates (a "When" card) shows the new line
@@ -727,10 +768,48 @@ const wheelSvg = (realms) => {
 // sits between <!--realm-count:lower|upper|n--> and <!--/realm-count-->; the
 // wheel between <!--realm-wheel--> and <!--/realm-wheel-->. A realm page's
 // "Previous realm" and "Next realm" step over any realm that is off.
+// Words that depend on a switch sit between markers too, so a date written
+// into a sentence or a meta tag cannot outlive a postponement:
+// <!--on-schedule--> shows while the event is on, <!--postponed--> while it is
+// postponed and <!--reg-open--> while registration is open.
+const filterStatus = (html, content) => {
+  const late = isPostponed(content);
+  const shown = {
+    "on-schedule": !late,
+    postponed: late,
+    "reg-open": String((content && content["registration.open"]) || "off").toLowerCase() === "on",
+  };
+  // the dates written into the pages, for anyone reading without the script
+  if (late) {
+    const served = withStatus(content);
+    html = html.replace(
+      /(data-cms="(event\.dates)"[^>]*>)[^<]*/g,
+      (_m, tag, key) => tag + escHtml(served[key]),
+    );
+    // the notice is sent with the page, because adding it from the script
+    // pushed everything down after the page had already been drawn
+    const note = escHtml(
+      content["event.postponed_note"] ||
+        "*RSIC 2026 has been postponed.* New dates will be announced here.",
+    ).replace(/\*([^*]+)\*/g, "<em>$1</em>");
+    html = html.replace(
+      /(<header class="site-head">[\s\S]*?<\/header>)/,
+      (_m, head) =>
+        head + '\n<div class="postponed-bar" role="status"><p class="wrap">' + note + "</p></div>",
+    );
+  }
+  return Object.entries(shown).reduce((out, [name, show]) => {
+    const open = "<!--" + name + "-->";
+    const close = "<!--/" + name + "-->";
+    return show
+      ? out.split(open).join("").split(close).join("")
+      : out.replace(new RegExp(open + "[\\s\\S]*?" + close, "g"), "");
+  }, html);
+};
 const filterRealms = (html, content, pageKey) => {
   const on = activeRealms(content);
   const onKeys = new Set(on.map((r) => r[0]));
-  let out = html;
+  let out = filterStatus(html, content);
   REALMS.forEach(([key]) => {
     const open = "<!--realm:" + key + "-->";
     const close = "<!--/realm:" + key + "-->";
@@ -791,6 +870,22 @@ const windowed = (map, ip, add) => {
   return entry.count;
 };
 
+// The form asks for agreement to the privacy policy and terms, and for permission to share the delegates' details, most
+// of whom are minors. The server refuses the form without it and stores
+// when it was given and to which version of the pages. Change the version
+// whenever the wording of /privacy, /terms or /refunds changes.
+const CONSENT_VERSION = "2026-12-25";
+const hasConsent = (c, ...names) => !!c && names.every((n) => c[n] === true);
+// If the consent columns have not been added yet the entry is still saved,
+// with a line in the log, rather than losing a school's registration.
+const insertWithConsent = async (run, row) => {
+  const consent = { consent_at: new Date().toISOString(), consent_version: CONSENT_VERSION };
+  const first = await run({ ...row, ...consent });
+  if (!first.error || !/consent_(at|version)/.test(first.error.message || "")) return first;
+  console.error("consent columns are missing, run tools/2026-12-25-consent.sql");
+  return run(row);
+};
+
 // A refused registration is saved with its reason, so a school that tries,
 // gives up and goes quiet still reaches the organisers (owner, 2026-11-01).
 // Both dashboards list these. It never holds up the response, and a post with
@@ -816,6 +911,8 @@ const recordAttempt = (body, reason) => {
     reason: t(reason, 300) || "Unknown",
   };
   console.warn("registration refused:", row.reason);
+  // nobody's details are kept without their agreement
+  if (!hasConsent(b.consent, "permission", "terms")) return;
   if (!row.school && !row.supervisor_email && !row.supervisor_phone && !row.head_phone) return;
   supabase
     .from("registration_attempts")
@@ -829,13 +926,23 @@ const recordAttempt = (body, reason) => {
 // the expired ones so a long-running server does not creep upwards.
 setInterval(() => {
   const now = Date.now();
-  for (const [k, v] of loginTries) if (v.until < now) loginTries.delete(k);
   for (const [k, v] of postTries) if (v.until < now) postTries.delete(k);
   for (const [k, v] of attemptTries) if (v.until < now) attemptTries.delete(k);
-  for (const m of [bonfireSaved, bonfireTries])
-    for (const [k, v] of m) if (v.until < now) m.delete(k);
-  for (const [t, s] of sessions) if (s.expires < now) sessions.delete(t);
 }, 6e5).unref();
+
+// Delete a delegation's photos. Used when a registration is deleted and when
+// one fails part way, so no student's picture is left with no row behind it.
+const removeFolder = async (folder) => {
+  if (!folder || !/^[0-9a-f-]{36}$/.test(folder)) return;
+  try {
+    const bucket = supabase.storage.from("registration-files");
+    const { data: files } = await bucket.list(folder);
+    if (files && files.length)
+      await bucket.remove(files.map((f) => folder + "/" + f.name));
+  } catch (e) {
+    console.error("clearing photos:", e.message);
+  }
+};
 
 app.post("/api/register", upload.any(), async (req, res) => {
   // every refusal below goes out through res.json, so this is the one place
@@ -883,6 +990,12 @@ app.post("/api/register", upload.any(), async (req, res) => {
     if (windowed(attemptTries, req.ip, true) > 30 || windowed(postTries, req.ip, false) >= 5)
       return res.status(429).json({
         error: "That is a lot of registrations from one place. Try again later.",
+      });
+
+    if (!hasConsent(req.body.consent, "permission", "terms"))
+      return res.status(400).json({
+        error:
+          "Please tick both boxes above the button to agree before sending. If you can't see them, refresh the page.",
       });
 
     // The same limits the form uses, read from the admin's settings so the two
@@ -1024,14 +1137,24 @@ app.post("/api/register", upload.any(), async (req, res) => {
       for (let i = 0; i < others; i++)
         needFile("photo" + i, "A photo for delegate " + (i + 2), PHOTO_TYPES);
 
-      headPhoto = await putFile("registration-files", folder + "/head-photo." + EXT[hPhoto.mimetype], hPhoto);
-      for (let i = 0; i < others; i++) {
-        const f = byField.get("photo" + i);
-        delegateList[i].photo = await putFile(
-          "registration-files", folder + "/delegate-" + (i + 2) + "." + EXT[f.mimetype], f,
-        );
-      }
+      // all together, so seven photos take about as long as one; every upload
+      // is waited for, so a failure can clear up what the others stored
+      const jobs = [
+        ["head-photo." + EXT[hPhoto.mimetype], hPhoto],
+        ...Array.from({ length: others }, (_, i) => {
+          const f = byField.get("photo" + i);
+          return ["delegate-" + (i + 2) + "." + EXT[f.mimetype], f];
+        }),
+      ];
+      const done = await Promise.allSettled(
+        jobs.map(([name, f]) => putFile("registration-files", folder + "/" + name, f)),
+      );
+      const failed = done.find((d) => d.status === "rejected");
+      if (failed) throw failed.reason;
+      headPhoto = done[0].value;
+      done.slice(1).forEach((d, i) => (delegateList[i].photo = d.value));
     } catch (e) {
+      await removeFolder(folder);
       return res.status(400).json({ error: e.message });
     }
 
@@ -1064,8 +1187,12 @@ app.post("/api/register", upload.any(), async (req, res) => {
       status: "Pending",
     };
 
-    const { error } = await supabase.from("registrations").insert([payload]);
+    const { error } = await insertWithConsent(
+      (row) => supabase.from("registrations").insert([row]),
+      payload,
+    );
     if (error) {
+      await removeFolder(folder);
       console.error("insert:", error.message);
       return res
         .status(500)
@@ -1083,172 +1210,6 @@ app.post("/api/register", upload.any(), async (req, res) => {
     console.error("register:", err.message);
     res.status(500).json({ error: "Something went wrong. Try again." });
   }
-});
-
-// ---------------------------------------------------------------- bonfire
-// Spooky Bonfire bookings (owner, 2026-11-06). For now the page is information
-// only: bonfire.open is the one switch, flipped from the dashboard's Bonfire
-// tab, and while it is off this route refuses every booking and no ticket
-// email goes out. When it is on, RSIC delegates and guests from outside both
-// book and pay on the spot; a booking stays Pending until either dashboard
-// confirms it, which emails the ticket, and payment is marked when the money
-// is taken.
-const bonfireSaved = new Map();
-const bonfireTries = new Map();
-const ticketLabel = (n) => "B" + String(n).padStart(3, "0");
-const numberIn = (s) => {
-  const n = parseInt(String(s || "").replace(/[^\d]/g, ""), 10);
-  return Number.isFinite(n) ? n : null;
-};
-
-app.post("/api/bonfire", async (req, res) => {
-  try {
-    const content = await loadContent();
-    if (isPostponed(content) || (content["bonfire.open"] || "off").toLowerCase() !== "on")
-      return res.status(403).json({ error: "Bonfire bookings aren't open." });
-    if (
-      windowed(bonfireTries, req.ip, true) > 30 ||
-      windowed(bonfireSaved, req.ip, false) >= 10
-    )
-      return res.status(429).json({
-        error: "That is a lot of bookings from one place. Try again later.",
-      });
-
-    const b = req.body || {};
-    const t = (v, n) => String(v == null ? "" : v).trim().slice(0, n);
-    const name = t(b.name, 120);
-    const email = t(b.email, 160);
-    const phone = t(b.phone, 40);
-    const school = t(b.school, 160);
-    const attendee = ["delegate", "outsider"].includes(b.attendee) ? b.attendee : "";
-    const max = Math.min(20, Math.max(1, numberIn(content["bonfire.max_per_booking"]) || 5));
-    const quantity = parseInt(b.quantity, 10);
-    const refuse = (msg) => res.status(400).json({ error: msg });
-    if (!name) return refuse("Your name is required.");
-    if (!emailLooksReal(email)) return refuse("That email doesn't look right.");
-    if (!phone) return refuse("A phone number is required.");
-    if (!attendee) return refuse("Say whether you're an RSIC delegate or a guest.");
-    if (attendee === "delegate" && !school)
-      return refuse("Delegates need to give their delegation's school.");
-    if (!Number.isFinite(quantity) || quantity < 1 || quantity > max)
-      return refuse("Choose between 1 and " + max + " tickets.");
-
-    const price = numberIn(content["bonfire.price"]);
-    const { data, error } = await supabase
-      .from("bonfire_tickets")
-      .insert([
-        {
-          name,
-          email,
-          phone,
-          attendee_type: attendee,
-          school: school || null,
-          quantity,
-          // free for RSIC delegates, paid per ticket by outsiders
-          amount_due: attendee === "delegate" ? 0 : price == null ? null : price * quantity,
-        },
-      ])
-      .select("ticket_no")
-      .single();
-    if (error) {
-      console.error("bonfire insert:", error.message);
-      return res.status(500).json({ error: "Could not save your booking." });
-    }
-    windowed(bonfireSaved, req.ip, true);
-    res.json({
-      message: content["bonfire.thanks"] || "Booked.",
-      ticket: ticketLabel(data.ticket_no),
-    });
-  } catch (err) {
-    console.error("bonfire:", err.message);
-    res.status(500).json({ error: "Something went wrong. Try again." });
-  }
-});
-
-app.get("/api/bonfire-tickets", requireStaff, async (_req, res) => {
-  const { data, error } = await supabase
-    .from("bonfire_tickets")
-    .select("*")
-    .order("created_at", { ascending: false });
-  if (error) return res.status(500).json({ error: error.message });
-  res.json({ data });
-});
-
-app.patch("/api/bonfire-tickets/:id", requireStaff, async (req, res) => {
-  const { status, payment } = req.body || {};
-  const resend = Boolean(req.body && req.body.resend);
-  const { data: row, error: readError } = await supabase
-    .from("bonfire_tickets")
-    .select("*")
-    .eq("id", req.params.id)
-    .maybeSingle();
-  if (readError) return res.status(500).json({ error: readError.message });
-  if (!row) return res.status(404).json({ error: "No such booking." });
-
-  if (payment !== undefined) {
-    if (!["Pending", "Received"].includes(payment))
-      return res.status(400).json({ error: "Payment must be Pending or Received." });
-    const { error } = await supabase
-      .from("bonfire_tickets")
-      .update({
-        payment_status: payment,
-        payment_received_at: payment === "Received" ? new Date().toISOString() : null,
-      })
-      .eq("id", row.id);
-    if (error) return res.status(500).json({ error: error.message });
-    return res.json({ ok: true, payment });
-  }
-
-  if (!["Pending", "Confirmed"].includes(status))
-    return res.status(400).json({ error: "Status must be Pending or Confirmed." });
-  const wasConfirmed = row.status === "Confirmed";
-  const update = { status };
-  if (status === "Confirmed" && !wasConfirmed) update.confirmed_at = new Date().toISOString();
-  const { error } = await supabase.from("bonfire_tickets").update(update).eq("id", row.id);
-  if (error) return res.status(500).json({ error: error.message });
-
-  // Same rule as delegations: confirming emails the ticket once, Resend asks
-  // for it again, and a mail server having a moment never undoes the confirm.
-  let mail = null;
-  if (status === "Confirmed" && (!wasConfirmed || resend)) {
-    let content = {};
-    try {
-      content = await loadContent();
-    } catch (_e) {}
-    mail = await sendBonfire({ ...row, ...update }, content);
-    if (!mail.ok)
-      console.error("Bonfire email failed for " + ticketLabel(row.ticket_no) + ": " + mail.error);
-  }
-  res.json({ ok: true, mail });
-});
-
-app.delete("/api/bonfire-tickets/:id", requireAdmin, async (req, res) => {
-  const id = parseInt(req.params.id, 10);
-  if (!Number.isFinite(id)) return res.status(400).json({ error: "Bad id." });
-  const { error } = await supabase.from("bonfire_tickets").delete().eq("id", id);
-  if (error) return res.status(500).json({ error: error.message });
-  res.json({ ok: true });
-});
-
-// A preview of the ticket email, for the dashboard, against a made-up booking.
-app.get("/api/admin/bonfire-email-preview", requireStaff, async (_req, res) => {
-  const content = await loadContent();
-  const price = numberIn(content["bonfire.price"]);
-  res.json(
-    renderBonfire(
-      {
-        ticket_no: 1,
-        name: "Ayesha Khan",
-        email: "ayesha@example.com",
-        phone: "0300 1234567",
-        attendee_type: "outsider",
-        school: "Lahore Grammar School",
-        quantity: 2,
-        amount_due: price == null ? null : price * 2,
-      },
-      content,
-    ),
-  );
 });
 
 // ---------------------------------------------------------------- admin data
@@ -1281,6 +1242,9 @@ app.get("/api/registrations", requireStaff, async (_req, res) => {
   res.json({ success: true, data });
 });
 
+const regLabel = (r) =>
+  r ? String(r.reg_no || r.id).padStart(3, "0") + " " + (r.school || r.name || "") : "";
+
 app.patch("/api/registrations/:id", requireStaff, async (req, res) => {
   const status = req.body && req.body.status;
   const payment = req.body && req.body.payment;
@@ -1301,11 +1265,15 @@ app.patch("/api/registrations/:id", requireStaff, async (req, res) => {
         payment_received_at: payment === "Received" ? new Date().toISOString() : null,
       })
       .eq("id", req.params.id)
-      .select("id");
+      .select("id,reg_no,school,payment_received_at");
     if (error) return res.status(500).json({ error: error.message });
     if (!updated || !updated.length)
       return res.status(404).json({ error: "No such registration." });
-    return res.json({ ok: true, payment });
+    record(req, payment === "Received" ? "Marked as paid" : "Set payment back to pending", regLabel(updated[0]));
+    return res.json({
+      ok: true,
+      row: { payment_status: payment, payment_received_at: updated[0].payment_received_at },
+    });
   }
 
   if (!["Pending", "Confirmed"].includes(status))
@@ -1368,7 +1336,10 @@ app.patch("/api/registrations/:id", requireStaff, async (req, res) => {
 
   // The approval itself has already been saved. A mail server having a moment
   // is reported back for the dashboard to show, never a reason to fail it.
-  res.json({ ok: true, mail });
+  if (status !== (row.status || "Pending") || resend)
+    record(req, resend && wasConfirmed ? "Sent the email again"
+      : status === "Confirmed" ? "Confirmed" : "Set back to pending", regLabel(row));
+  res.json({ ok: true, mail, row: update });
 });
 
 app.delete("/api/registrations/:id", requireAdmin, async (req, res) => {
@@ -1377,7 +1348,7 @@ app.delete("/api/registrations/:id", requireAdmin, async (req, res) => {
   // around with nothing pointing at it.
   const { data: row } = await supabase
     .from("registrations")
-    .select("files_folder")
+    .select("id,reg_no,school,name,files_folder")
     .eq("id", req.params.id)
     .maybeSingle();
 
@@ -1387,16 +1358,8 @@ app.delete("/api/registrations/:id", requireAdmin, async (req, res) => {
     .eq("id", req.params.id);
   if (error) return res.status(500).json({ error: error.message });
 
-  const folder = row && row.files_folder;
-  if (folder && /^[0-9a-f-]{36}$/.test(folder)) {
-    const { data: files } = await supabase.storage
-      .from("registration-files")
-      .list(folder);
-    if (files && files.length)
-      await supabase.storage
-        .from("registration-files")
-        .remove(files.map((f) => folder + "/" + f.name));
-  }
+  await removeFolder(row && row.files_folder);
+  record(req, "Deleted a registration", regLabel(row));
 
   res.json({ ok: true });
 });
@@ -1453,7 +1416,8 @@ app.post("/api/admin/guide", requireAdmin, uploadGuide.single("guide"), async (r
       { onConflict: "key" },
     );
   if (e2) return res.status(500).json({ error: e2.message });
-  await loadContent(true);
+  await refreshContent();
+  record(req, "Uploaded a study guide", contentCache.map["realm." + realm + ".name"] || realm);
   res.json({ ok: true, url });
 });
 
@@ -1476,10 +1440,11 @@ app.post("/api/admin/logo", requireAdmin, upload.single("logo"), async (req, res
   if (error) return res.status(500).json({ error: error.message });
 
   const { data } = supabase.storage.from("realm-logos").getPublicUrl(path);
+  const url = data.publicUrl + "?v=" + Date.now();
   const { error: e2 } = await supabase.from("site_content").upsert(
     {
       key: "realm." + realm + ".logo",
-      value: data.publicUrl + "?v=" + Date.now(),
+      value: url,
       label: "Realm logo",
       category: "Realm logos",
       input: "text",
@@ -1488,8 +1453,9 @@ app.post("/api/admin/logo", requireAdmin, upload.single("logo"), async (req, res
     { onConflict: "key" },
   );
   if (e2) return res.status(500).json({ error: e2.message });
-  await loadContent(true);
-  res.json({ ok: true });
+  await refreshContent();
+  record(req, "Uploaded a logo", contentCache.map["realm." + realm + ".name"] || realm);
+  res.json({ ok: true, url });
 });
 
 app.delete("/api/admin/logo", requireAdmin, async (req, res) => {
@@ -1503,7 +1469,8 @@ app.delete("/api/admin/logo", requireAdmin, async (req, res) => {
     .from("site_content")
     .update({ value: "" })
     .eq("key", "realm." + realm + ".logo");
-  await loadContent(true);
+  await refreshContent();
+  record(req, "Removed a logo", contentCache.map["realm." + realm + ".name"] || realm);
   res.json({ ok: true });
 });
 
@@ -1512,6 +1479,11 @@ const FORM_KEYS = {
   waiver: "docs.waiver",
   head_form: "docs.head_form",
   delegate_form: "docs.delegate_form",
+};
+const FORM_NAMES = {
+  waiver: "Waiver of liability",
+  head_form: "Head delegate form",
+  delegate_form: "Delegate form",
 };
 
 app.post("/api/admin/document", requireAdmin, upload.single("doc"), async (req, res) => {
@@ -1537,7 +1509,8 @@ app.post("/api/admin/document", requireAdmin, upload.single("doc"), async (req, 
     .update({ value: url })
     .eq("key", FORM_KEYS[which]);
   if (e2) return res.status(500).json({ error: e2.message });
-  await loadContent(true);
+  await refreshContent();
+  record(req, "Uploaded a form", FORM_NAMES[which]);
   res.json({ ok: true, url });
 });
 
@@ -1546,7 +1519,8 @@ app.delete("/api/admin/document", requireAdmin, async (req, res) => {
   if (!FORM_KEYS[which]) return res.status(400).json({ error: "Unknown form." });
   await supabase.storage.from("event-forms").remove([which + ".pdf"]);
   await supabase.from("site_content").update({ value: "" }).eq("key", FORM_KEYS[which]);
-  await loadContent(true);
+  await refreshContent();
+  record(req, "Removed a form", FORM_NAMES[which]);
   res.json({ ok: true });
 });
 
@@ -1559,7 +1533,8 @@ app.delete("/api/admin/guide", requireAdmin, async (req, res) => {
     .from("site_content")
     .update({ value: "" })
     .eq("key", "realm." + realm + ".guide");
-  await loadContent(true);
+  await refreshContent();
+  record(req, "Removed a study guide", contentCache.map["realm." + realm + ".name"] || realm);
   res.json({ ok: true });
 });
 
@@ -1591,7 +1566,35 @@ app.get("/api/health", (_req, res) =>
 // base URL and there is no CORS to configure. Only public/ is ever served:
 // the backend source and node_modules sit outside it and cannot be requested.
 const SITE_DIR = path.join(__dirname, "..", "public");
+
+// The dashboards may only run their own scripts and the three export
+// libraries, by exact address, and no other site may show them in a frame.
+const EXPORT_LIBS = [
+  "https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js",
+  "https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.4/jspdf.plugin.autotable.min.js",
+  "https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js",
+].join(" ");
+const FILES_AT = new URL(SUPABASE_URL).origin;
+const DASHBOARD_CSP = [
+  "default-src 'self'",
+  "script-src 'self' " + EXPORT_LIBS,
+  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+  "font-src 'self' https://fonts.gstatic.com",
+  "img-src 'self' data: blob: " + FILES_AT,
+  "connect-src 'self' " + FILES_AT,
+  "frame-src 'self'",
+  "object-src 'none'",
+  "base-uri 'none'",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+].join("; ");
+
 const sendPage = (res, file) => {
+  if (/^(admin|advanced|admin-email)\.html$/.test(file)) {
+    res.setHeader("Content-Security-Policy", DASHBOARD_CSP);
+    res.setHeader("X-Frame-Options", "DENY");
+    res.setHeader("X-Robots-Tag", "noindex, nofollow");
+  }
   // the dashboard is never worth caching; the public pages revalidate
   res.setHeader(
     "Cache-Control",
@@ -1615,6 +1618,12 @@ app.get("/admindashboard/email", (_req, res) =>
 // narrower mode. What it may do is decided by the server, not by the page.
 app.get(["/regidash", "/regidash/"], (_req, res) =>
   sendPage(res, "admin.html"),
+);
+app.get(["/advanced", "/advanced.html"], (_req, res) =>
+  res.redirect(301, "/admindashboard/advanced"),
+);
+app.get(["/admin-email", "/admin-email.html"], (_req, res) =>
+  res.redirect(301, "/admindashboard/email"),
 );
 app.get(["/admin", "/admin.html", "/admindashboard.html"], (_req, res) =>
   res.redirect(301, "/admindashboard"),
@@ -1669,6 +1678,7 @@ app.get(["/team", "/team/"], (_req, res) => sendPage(res, "team.html"));
 
 // Browsers and crawlers ask for /favicon.ico whatever the page links, so
 // point them at the head icon instead of logging a 404 on every visit.
+app.get(["/bonfire", "/bonfire.html"], (_req, res) => res.redirect(302, "/"));
 app.get("/favicon.ico", (_req, res) =>
   res.redirect(301, "/assets/icon-48.png"),
 );
@@ -1739,5 +1749,11 @@ app.use((err, req, res, _next) => {
     if (e) res.status(500).type("text/plain").send("Something went wrong.");
   });
 });
+
+// One failed database call in a dashboard route used to be able to stop the
+// website itself, because both run in this process. Log it and carry on.
+process.on("unhandledRejection", (err) =>
+  console.error("unhandled rejection:", (err && err.stack) || err),
+);
 
 app.listen(PORT, () => console.log("RSIC backend running on port " + PORT));

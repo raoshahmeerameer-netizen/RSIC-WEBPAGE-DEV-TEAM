@@ -1339,6 +1339,51 @@ rsicContentReady.then((content) => {
   });
 });
 
+// What a form still needs, as buttons that jump to each field, with the
+// fields themselves marked. A mark clears as soon as its field changes.
+const missingBox = (el) => el.closest(".consent, .field");
+const markMissing = (problems) => {
+  document.querySelectorAll(".is-missing").forEach((b) => {
+    b.classList.remove("is-missing");
+    b.querySelectorAll("[aria-invalid]").forEach((i) => i.removeAttribute("aria-invalid"));
+  });
+  problems.flatMap((p) => p.el || []).forEach((el) => {
+    const box = missingBox(el);
+    if (!box) return;
+    box.classList.add("is-missing");
+    el.setAttribute("aria-invalid", "true");
+    const clear = () => {
+      box.classList.remove("is-missing");
+      el.removeAttribute("aria-invalid");
+    };
+    ["input", "change"].forEach((ev) => el.addEventListener(ev, clear, { once: true }));
+  });
+};
+const listMissing = (status, problems) => {
+  status.className = "reg-status is-bad";
+  const ul = document.createElement("ul");
+  problems.forEach((p) => {
+    const li = document.createElement("li");
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = p.text;
+    b.addEventListener("click", () => {
+      const el = [].concat(p.el || [])[0];
+      if (!el) return;
+      el.scrollIntoView({ block: "center", behavior: "smooth" });
+      el.focus({ preventScroll: true });
+    });
+    li.append(b);
+    ul.append(li);
+  });
+  status.replaceChildren(
+    document.createTextNode(
+      problems.length === 1 ? "One thing left before you can send it:" : "Still needed before you can send it:",
+    ),
+    ul,
+  );
+};
+
 // ---------------------------------------------------------------- registration
 // One route only: a school registers a delegation. Project Nexus and Gaia's
 // Exchange are compulsory for everyone (ticked and locked), and the rest are
@@ -1644,53 +1689,68 @@ if (regForm) {
     const value = (id) => (document.getElementById(id) || {}).value.trim();
     const problems = [];
     const file = (id) => (document.getElementById(id) || {}).files?.[0] || null;
-    if (!value("s-school")) problems.push("your school's name");
-    if (!value("s-school-email")) problems.push("a school email");
-    if (!value("s-team")) problems.push("a team name");
-    if (!value("s-sup-name")) problems.push("the supervisor's name");
-    if (!value("s-sup-phone")) problems.push("the supervisor's number");
-    if (!value("s-sup-email")) problems.push("the supervisor's email");
-    if (!value("s-head-name")) problems.push("the head delegate's name");
-    if (!value("s-head-email")) problems.push("the head delegate's email");
-    if (!value("s-head-phone")) problems.push("the head delegate's number");
-    if (!value("s-head-cnic")) problems.push("the head delegate's student CNIC");
-    if (!value("s-head-parent-cnic"))
-      problems.push("the head delegate's parent CNIC");
-    if (!file("s-head-photo")) problems.push("a photo of the head delegate");
-
-    if (!delegatesOk())
-      problems.push(
-        "between " + rules.delegatesMin + " and " + rules.delegatesMax + " delegates",
-      );
-    if (!realmsOk())
-      problems.push(
-        "between " + (rules.realmsMin - core.length) + " and " +
-          (rules.realmsMax - core.length) +
-          " more realms on top of Project Nexus and Gaia's Exchange",
-      );
-    if (delegatesOk() && !peopleOk())
-      problems.push(
-        "a name, email, number, both CNICs and a photo for every other delegate",
-      );
-
-    // the server refuses these, so catch them here where they can be fixed
+    const need = (ok, text, el) => ok || problems.push({ text, el });
+    const byId = (id) => document.getElementById(id);
+    // the server refuses a badly written email, so catch it here
     const looksReal = (v) => /^[^@\s]+@[^@\s.]+\.[^@\s]+$/.test(v);
     [
-      ["s-school-email", "the school email"],
-      ["s-sup-email", "the supervisor's email"],
-      ["s-head-email", "the head delegate's email"],
+      ["s-school", "School name"],
+      ["s-school-email", "School email"],
+      ["s-team", "Team name"],
+      ["s-sup-name", "Supervisor's name"],
+      ["s-sup-phone", "Supervisor's number"],
+      ["s-sup-email", "Supervisor's email"],
+      ["s-head-name", "Head delegate's name"],
+      ["s-head-email", "Head delegate's email"],
+      ["s-head-phone", "Head delegate's number"],
+      ["s-head-cnic", "Head delegate's CNIC or B-Form"],
+      ["s-head-parent-cnic", "Head delegate's parent CNIC"],
     ].forEach(([id, label]) => {
-      if (value(id) && !looksReal(value(id))) problems.push(label + " written correctly");
+      const v = value(id);
+      const email = byId(id).type === "email";
+      need(v, label, byId(id));
+      if (v && email) need(looksReal(v), label + " (check the spelling)", byId(id));
     });
-    if (
-      delegatesOk() &&
-      peopleValues().some((p) => p.email && !looksReal(p.email))
-    )
-      problems.push("every delegate's email written correctly");
+    need(file("s-head-photo"), "Head delegate's photo", byId("s-head-photo"));
+    need(
+      delegatesOk(),
+      "Number of delegates, " + rules.delegatesMin + " to " + rules.delegatesMax,
+      delegates,
+    );
+    // one entry per delegate, naming what is missing from that card
+    if (delegatesOk())
+      [...peopleList.querySelectorAll(".person")].forEach((row, i) => {
+        const gaps = [
+          ["name", "name"],
+          ["email", "email"],
+          ["phone", "number"],
+          ["cnic", "CNIC"],
+          ["parentCnic", "parent CNIC"],
+          ["photo", "photo"],
+        ].filter(([f]) => {
+          if (f === "photo") return !photoFiles[i];
+          const v = row.querySelector('[data-f="' + f + '"]').value.trim();
+          return !v || (f === "email" && !looksReal(v));
+        });
+        const els = gaps.map(([f]) => row.querySelector('[data-f="' + f + '"]'));
+        need(
+          !gaps.length,
+          "Delegate " + (i + 2) + ": " + gaps.map((g) => g[1]).join(", "),
+          els,
+        );
+      });
+    need(
+      realmsOk(),
+      rules.realmsMin - core.length + " to " + (rules.realmsMax - core.length) +
+        " more realms",
+      optional.find((b) => !b.disabled),
+    );
+    need(byId("s-permission").checked, "Permission to share details", byId("s-permission"));
+    need(byId("s-terms").checked, "Agreement to the policies", byId("s-terms"));
 
+    markMissing(problems);
     if (problems.length) {
-      regStatus.className = "reg-status is-bad";
-      regStatus.textContent = "We still need " + problems.join(", ") + ".";
+      listMissing(regStatus, problems);
       regStatus.scrollIntoView({ block: "center", behavior: "smooth" });
       return;
     }
@@ -1720,6 +1780,7 @@ if (regForm) {
         ...optional.filter((b) => b.checked).map((b) => b.value),
       ],
       people: peopleValues(),
+      consent: { permission: true, terms: true },
     };
 
     // files ride alongside the payload in one request, so nothing is stored
@@ -1901,7 +1962,7 @@ if (regForm) {
     // The footer address sits in a tight row of icons, so it gets the compose
     // click only. Elsewhere there is room for a Copy button beside it, for
     // anyone who would rather paste the address somewhere else.
-    if (a.closest(".site-foot")) return;
+    if (a.closest(".site-foot, .legal")) return;
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "copy-mail";
@@ -1924,135 +1985,34 @@ if (regForm) {
   });
 })();
 
-// ---------------------------------------------------------------- bonfire
-// The Spooky Bonfire booking form (owner, 2026-11-06). For now the page is
-// information only: the form and its button stay hidden until bonfire.open is
-// switched on from the dashboard's Bonfire tab, and the server refuses
-// bookings while it is off. RSIC delegates and guests from outside both book,
-// and pay on the spot. The price and the most tickets one booking can take
-// come from the dashboard too, and the server checks them again.
-const bonfireForm = document.getElementById("bonfireBooking");
-if (bonfireForm) {
-  const section = document.getElementById("book");
-  const cta = document.getElementById("bonfireBookCta");
-  const status = document.getElementById("bonfireStatus");
-  const btn = bonfireForm.querySelector('button[type="submit"]');
-  const qty = document.getElementById("b-qty");
-  const amountBox = document.getElementById("bonfireAmount");
-  const picks = [...bonfireForm.querySelectorAll('input[name="attendee"]')];
-  let open = false;
-  let price = null;
-  let content = {};
-
-  const moneyOf = (s) => {
-    const n = parseInt(String(s || "").replace(/[^\d]/g, ""), 10);
-    return Number.isFinite(n) ? n : null;
-  };
-  const pkrOf = (n) => "PKR " + Number(n).toLocaleString("en-US");
-  const value = (id) => document.getElementById(id).value.trim();
-  const picked = () => (picks.find((p) => p.checked) || {}).value || "";
-
-  // Free for RSIC delegates; outsiders pay per ticket (owner, 2026-11-07).
-  const paintAmount = () => {
-    if (picked() === "delegate") {
-      amountBox.hidden = false;
-      document.getElementById("bonfireTotal").textContent = "Free";
-      document.getElementById("bonfireHow").textContent = "The bonfire is free for RSIC delegates.";
-      return;
-    }
-    if (price == null) return (amountBox.hidden = true);
-    const n = parseInt(qty.value, 10) || 1;
-    amountBox.hidden = false;
-    document.getElementById("bonfireTotal").textContent = pkrOf(n * price);
-    document.getElementById("bonfireHow").textContent =
-      n + (n === 1 ? " ticket" : " tickets") + " × " + pkrOf(price) + ". Paid on the spot, in cash.";
-  };
-
-  picks.forEach((p) =>
-    p.addEventListener("change", () => {
-      picks.forEach((q) => q.closest(".realm-pick").classList.toggle("is-on", q.checked));
-      paintAmount();
-    }),
-  );
-  qty.addEventListener("change", paintAmount);
-
-  rsicContentReady.then((c) => {
-    if (!c) return;
-    content = c;
-    open = String(c["bonfire.open"] || "off").toLowerCase() === "on";
-    section.hidden = cta.hidden = !open;
-    if (!open) return;
-    price = moneyOf(c["bonfire.price"]);
-    const max = Math.min(20, Math.max(1, moneyOf(c["bonfire.max_per_booking"]) || 5));
-    qty.replaceChildren(
-      ...Array.from({ length: max }, (_, i) => {
-        const o = document.createElement("option");
-        o.value = o.textContent = String(i + 1);
-        return o;
-      }),
-    );
-    btn.disabled = false;
-    paintAmount();
-  });
-
-  bonfireForm.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    if (!open) return;
-    const looksReal = (v) => /^[^@\s]+@[^@\s.]+\.[^@\s]+$/.test(v);
-    const problems = [];
-    if (!value("b-name")) problems.push("your name");
-    if (!looksReal(value("b-email"))) problems.push("an email we can reach you on");
-    if (!value("b-phone")) problems.push("a phone number");
-    if (!picked()) problems.push("whether you're an RSIC delegate or a guest");
-    if (picked() === "delegate" && !value("b-school"))
-      problems.push("your delegation's school");
-    if (problems.length) {
-      status.className = "reg-status is-bad";
-      status.textContent = "We still need " + problems.join(", ") + ".";
-      status.scrollIntoView({ block: "center", behavior: "smooth" });
-      return;
-    }
-
-    const reachUs =
-      " If it keeps happening, email " +
-      (content["contact.email"] || "raviscienceandinnovation@gmail.com") +
-      ".";
-    btn.disabled = true;
-    status.className = "reg-status";
-    status.textContent = "Booking...";
+// ---------------------------------------------------------------- privacy notice
+// The site sets no tracking cookies, so there is nothing to accept or refuse.
+// This says once what is kept in the browser and links to the policy. It is
+// left out of the dashboard's editor, which shows the pages in a frame.
+(() => {
+  const KEY = "rsic-privacy-seen";
+  try {
+    if (window.self !== window.top || localStorage.getItem(KEY)) return;
+  } catch (e) {
+    return; // storage is blocked, so closing it could not be remembered
+  }
+  const box = document.createElement("section");
+  box.className = "privacy-notice";
+  box.setAttribute("aria-label", "Privacy notice");
+  const p = document.createElement("p");
+  const a = document.createElement("a");
+  a.href = "/privacy";
+  a.textContent = "Privacy policy";
+  p.append("No tracking or ad cookies here. We only store what helps pages load faster. ", a);
+  const ok = document.createElement("button");
+  ok.type = "button";
+  ok.textContent = "OK";
+  ok.addEventListener("click", () => {
     try {
-      const res = await fetch(rsicApi("/api/bonfire"), {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          name: value("b-name"),
-          email: value("b-email"),
-          phone: value("b-phone"),
-          attendee: picked(),
-          school: value("b-school"),
-          quantity: parseInt(qty.value, 10) || 1,
-        }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (res.ok) {
-        const owed = document.getElementById("bonfireTotal").textContent;
-        status.className = "reg-status is-good";
-        status.textContent =
-          (data.message || "Booked.") +
-          (data.ticket ? " Your booking number is " + data.ticket + "." : "") +
-          (owed && owed !== "Free" ? " Amount to pay on the spot: " + owed + "." : "");
-        bonfireForm.reset();
-        picks.forEach((q) => q.closest(".realm-pick").classList.remove("is-on"));
-        paintAmount();
-      } else {
-        status.className = "reg-status is-bad";
-        status.textContent = (data.error || "That didn't go through.") + reachUs;
-      }
-    } catch (err) {
-      status.className = "reg-status is-bad";
-      status.textContent = "We couldn't reach the server. Try again in a moment." + reachUs;
-    } finally {
-      btn.disabled = !open;
-    }
+      localStorage.setItem(KEY, "1");
+    } catch (e) {}
+    box.remove();
   });
-}
+  box.append(p, ok);
+  document.body.append(box);
+})();

@@ -987,29 +987,123 @@ input[type=file]::file-selector-button{margin-right:12px;padding:7px 12px;border
 .pay-note-body p:last-child{margin-bottom:0}
 .pay-note-body em{font-style:normal;font-weight:700;color:var(--pink-light,#e7a3b6)}
 
-/* ---------------------------------------------------------------- bonfire
-   The Spooky Bonfire page (owner, 2026-11-06): the organisers' ticket art,
-   the details as fact cards, how to pay, and a booking form built from the
-   register page's own pieces. */
-/* The organisers' portrait poster (owner, 2026-11-10) sits beside the details
-   on wide screens and above them on phones, held small enough to not fill
-   the whole screen. */
-.bonfire-layout{display:grid;grid-template-columns:minmax(0,360px) minmax(0,1fr);gap:clamp(20px,3vw,40px);align-items:start}
-.bonfire-poster{display:block;margin:0;border-radius:var(--r-lg);overflow:hidden;box-shadow:0 22px 40px -26px rgba(3,8,20,.95)}
-.bonfire-poster img{display:block;width:100%;height:auto}
 /* Postponed notice (owner, 2026-11-13), added by script.js under the top bar
    on every page while the dashboard's switch is on. */
 .postponed-bar{background:var(--surface-2,#10264a);border-bottom:1px solid rgba(208,118,143,.45)}
 .postponed-bar p{margin:0 auto;padding-top:12px;padding-bottom:12px;font-size:.98rem;line-height:1.5;color:var(--text)}
 .postponed-bar em,.postponed-in-countdown em{font-style:normal;font-weight:700;color:var(--pink-light,#e7a3b6)}
 .postponed-in-countdown{margin:18px 0 0;font-size:clamp(1.02rem,1.6vw,1.2rem);line-height:1.55;max-width:60ch}
-.bonfire-side .reg-facts{grid-template-columns:repeat(auto-fit,minmax(200px,1fr))}
-@media (max-width:860px){
-  .bonfire-layout{grid-template-columns:1fr}
-  .bonfire-poster{width:100%;max-width:420px;justify-self:center}
-}
-.bonfire-who{margin-bottom:18px}
-/* booking stays off until the dashboard switch turns it on */
-#book[hidden],#bonfireBookCta[hidden]{display:none}
 
-.bonfire-facts{margin-top:clamp(18px,2.4vw,28px)}
+/* ---------------------------------------------------------------- 2026-12-25
+   Policy pages, consent, the privacy notice, and the homepage and Media
+   layouts. Same palette, type and touch rules as everything above. */
+
+/* home: each realm box carries that realm's own drawing, and the grid is
+   sized by how many realms are on, so no box is left alone on a row */
+.strip-glyph{position:absolute;right:12px;top:12px;width:74px;height:74px;opacity:.85;pointer-events:none;transition:opacity .3s ease,transform .5s var(--ease)}
+.strip-glyph svg{display:block;width:100%;height:100%;stroke-width:1.5}
+.realm-strip a{min-height:156px}
+.realm-strip small{max-width:calc(100% - 78px)}
+.realm-strip a.is-focus .strip-glyph{opacity:1;transform:rotate(-8deg)}
+@media (hover:hover){.realm-strip a:hover .strip-glyph{opacity:1;transform:rotate(-8deg)}}
+@media (min-width:1101px){
+  .realm-strip:has(a:nth-child(9):last-child){grid-template-columns:repeat(3,minmax(0,1fr))}
+  .realm-strip:has(a:nth-child(10):last-child){grid-template-columns:repeat(5,minmax(0,1fr))}
+}
+@media (max-width:560px){
+  .strip-glyph{width:34px;height:34px;right:9px;top:12px}
+  .realm-strip small{max-width:calc(100% - 26px)}
+}
+
+/* home: the eight sections read like a contents page */
+.map{grid-template-columns:repeat(2,minmax(0,1fr));gap:0 clamp(28px,5vw,72px)}
+.map a,.map a:nth-child(n){display:grid;grid-template-columns:2.2rem minmax(0,1fr) auto;align-items:baseline;gap:0 14px;min-height:0;padding:20px 10px;background:none;border:0;border-bottom:1px solid var(--edge-strong);border-radius:0}
+.map a h3{margin:0;font-size:clamp(1.35rem,2vw,1.75rem);transition:color .25s ease}
+.map a span{font-size:.95rem;text-align:right}
+.map a.is-focus h3,.map a.is-pressed h3{color:var(--pink-light)}
+@media (hover:hover){.map a:hover{transform:translateX(6px);box-shadow:none}.map a:hover h3{color:var(--pink-light)}}
+@media (max-width:760px){.map{grid-template-columns:minmax(0,1fr)}.map a,.map a:nth-child(n){padding:17px 4px}}
+
+/* media: the three pieces that exist come first, the empty ones stay small */
+.gallery{grid-auto-rows:auto}
+.gallery .tile{grid-row:auto;min-height:150px}
+.gallery .is-art{grid-column:span 3;min-height:clamp(380px,38vw,500px);padding:0;background:var(--surface)}
+.gallery .is-art img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:50% 20%;transition:transform .7s var(--ease)}
+.gallery .t1,.gallery .t2,.gallery .t3,.gallery .t5{grid-column:span 3;background:var(--surface)}
+.gallery .t6{grid-column:1/-1}
+.tile-cap,.gallery .t4 figcaption{position:absolute;left:12px;right:12px;bottom:12px;z-index:1;display:flex;flex-direction:column;gap:9px;padding:15px 17px;border-radius:var(--r-sm);background:rgba(4,11,26,.97)}
+.tile small{font:500 .86rem/1.3 var(--sans);color:var(--text-soft)}
+.gallery .tile>span:not(.tile-cap),.gallery .tile-cap span,.gallery .t4 figcaption span{font-size:clamp(1.25rem,1.9vw,1.7rem)}
+@media (hover:hover){.gallery .is-art:hover img{transform:scale(1.03)}}
+@media (max-width:760px){
+  .gallery .is-art{grid-column:span 1;min-height:270px}
+  .gallery .t4{grid-column:1/-1;min-height:340px}
+  .gallery .t1,.gallery .t2,.gallery .t3,.gallery .t5{grid-column:span 1;min-height:150px;padding:18px}
+}
+
+/* a date printed in artwork that no longer applies */
+.dated-note{margin:12px 0 0;font-size:.95rem;line-height:1.55;color:var(--text-soft)}
+.invite-copy>p.dated-note{margin:-8px 0 22px}
+figcaption.dated-note{margin:0;padding:14px 18px 16px;background:var(--surface-2)}
+.timeline .date{overflow-wrap:normal}
+
+/* register: what to collect first, and the two agreement boxes */
+.reg-intro p{margin:0 0 12px}
+.reg-ready{margin-top:14px;border:1px solid var(--edge-strong);border-radius:var(--r-sm);color:var(--text)}
+.reg-ready summary{display:flex;align-items:center;justify-content:space-between;gap:16px;min-height:52px;padding:12px 18px;cursor:pointer;font-weight:600;list-style:none}
+.reg-ready summary::-webkit-details-marker{display:none}
+.reg-ready summary::after{content:"";flex:0 0 16px;height:16px;background:var(--sparkle) center/contain no-repeat;transition:transform .5s var(--spring)}
+.reg-ready[open] summary::after{transform:rotate(135deg)}
+.reg-ready ul{margin:0;padding:0 22px 6px 38px;color:var(--text-soft)}
+.reg-ready li{margin:0 0 7px}
+.reg-ready>p{margin:0;padding:0 22px 18px 20px;font-size:.95rem;color:var(--text-soft)}
+.consents{display:grid;gap:4px;margin-top:26px}
+.consent{display:flex;gap:14px;align-items:flex-start;padding:12px;margin:0 -12px;border-radius:var(--r-sm);cursor:pointer;line-height:1.55;color:var(--text)}
+.consent input{flex:0 0 22px;width:22px;height:22px;margin:2px 0 0;accent-color:var(--pink);color-scheme:dark}
+.consent a{color:var(--pink-light);text-underline-offset:3px}
+.is-missing.consent{background:rgba(208,118,143,.14)}
+.is-missing input,.is-missing select{border-color:var(--pink-light)}
+.is-missing>label:not(.realm-pick)::after{content:"  Needed";color:var(--pink-light)}
+.reg-status ul{list-style:none;margin:10px 0 0;padding:0;display:flex;flex-wrap:wrap;gap:8px}
+.reg-status button{min-height:44px;padding:8px 15px;font:600 .92rem/1.3 var(--sans);text-align:left;color:var(--text);background:none;border:1px solid var(--pink);border-radius:var(--r-sm);cursor:pointer}
+@media (hover:hover){.reg-status button:hover{background:rgba(208,118,143,.16)}}
+
+/* privacy, terms, refunds */
+.legal{display:grid;grid-template-columns:minmax(0,250px) minmax(0,1fr);gap:clamp(28px,6vw,88px);padding-bottom:clamp(56px,7vw,100px)}
+.legal-toc{position:sticky;top:96px;align-self:start;font-size:.97rem}
+.legal-toc p{margin:0 0 8px;font-weight:600}
+.legal-toc ol{list-style:none;margin:0;padding:0;border-left:1px solid var(--edge-strong)}
+.legal-toc a{display:block;padding:7px 0 7px 16px;color:var(--text-soft);text-decoration:none}
+@media (hover:hover){.legal-toc a:hover{color:var(--pink-light)}}
+.legal-body{max-width:70ch}
+.legal-date{color:var(--text-faint);font-size:.92rem}
+.legal-body section{scroll-margin-top:96px;padding:0 0 26px}
+.legal-body h2{font-size:clamp(1.45rem,2.2vw,1.9rem);margin:0 0 12px}
+.legal-body ul{margin:0 0 1em;padding-left:1.2em}
+.legal-body li{margin-bottom:7px}
+.legal-body li::marker{color:var(--pink)}
+.legal-body dl{margin:0 0 1.2em}
+.legal-body dt{font-weight:700;margin-top:14px}
+.legal-body dd{margin:2px 0 0;color:var(--text-soft)}
+@media (max-width:860px){
+  .legal{grid-template-columns:minmax(0,1fr)}
+  .legal-toc{position:static}
+  .legal-toc a{padding:11px 0 11px 16px}
+}
+
+/* footer: who presents RSIC, where, and the policies */
+.foot-legal{list-style:none;grid-column:1/-1;display:flex;flex-wrap:wrap;gap:2px 28px;margin:6px 0 0;padding:14px 0 0;border-top:1px solid var(--edge)}
+.foot-legal a{display:inline-flex;align-items:center;min-height:44px;font-size:.95rem;color:var(--text-soft);text-underline-offset:4px;text-decoration-color:var(--edge-strong)}
+@media (hover:hover){.foot-legal a:hover{color:var(--text)}}
+.foot-org{grid-column:1/-1;font-style:normal;font-size:.92rem;line-height:1.6;color:var(--text-soft)}
+@media (min-width:761px){.site-foot-inner{row-gap:14px}.site-foot .foot-links{grid-row:1/3;grid-column:2}}
+
+/* the one-time privacy notice */
+.privacy-notice{position:fixed;right:16px;bottom:16px;z-index:60;display:flex;align-items:center;gap:16px;max-width:min(470px,calc(100vw - 32px));padding:14px 14px 14px 18px;border-radius:var(--r-sm);background:var(--surface-2);border:1px solid var(--edge-strong);box-shadow:0 18px 34px -18px rgba(3,8,20,.95);font-size:.92rem;line-height:1.5}
+.privacy-notice p{margin:0}
+.privacy-notice a{color:var(--pink-light);text-underline-offset:3px}
+.privacy-notice button{flex:0 0 auto;min-height:44px;padding:0 18px;font:600 .95rem/1 var(--sans);color:var(--on-pink);background:var(--pink);border:0;border-radius:10px;cursor:pointer}
+/* dark words on the pink pill everywhere, phones included */
+.site-nav a.nav-cta,.site-nav a.nav-cta:hover{color:var(--on-pink)}
+/* the narrowest phones: fact cards never wider than the screen */
+@media (max-width:420px){.reg-facts{grid-template-columns:minmax(0,1fr)}}
