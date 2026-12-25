@@ -1648,8 +1648,11 @@ app.use(async (req, res, next) => {
   else if (/^\/[a-z0-9-]+(\/[a-z0-9-]+)?\/?$/.test(p))
     rel = p.replace(/^\/|\/$/g, "") + ".html";
   if (!rel) return next();
-  const file = path.join(SITE_DIR, rel);
-  if (!file.startsWith(SITE_DIR + path.sep)) return next();
+  // Hostinger sends anything it finds in public/ itself, before this runs, so
+  // these two live outside it or the switched-off realms would stay listed.
+  const dir = rel.endsWith(".html") ? SITE_DIR : path.join(__dirname, "pages");
+  const file = path.join(dir, rel);
+  if (!file.startsWith(dir + path.sep)) return next();
   try {
     const content = await loadContentFast();
     const slug = (rel.match(/^realms\/([a-z-]+)\.html$/) || [])[1];
