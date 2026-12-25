@@ -321,7 +321,7 @@ window.rsicExport = ({ realmsOf, realmName, refNo, pkr, say }) => {
       doc.text(
         refNo(r) +
           "   Registered " +
-          (r.created_at ? new Date(r.created_at).toLocaleString() : "\u2014"),
+          (r.created_at ? new Date(r.created_at).toLocaleString() : "Not recorded"),
         M,
         nameLines.length > 1 ? 88 : 72,
       );
